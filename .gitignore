@@ -1,0 +1,34 @@
+# ── Secrets — never commit these ────────────────────────────────────────
+.env*
+!.env.example
+.env.local
+key.md
+*.pem
+*.tar.gz
+scratch/
+arb_candidates.json
+progress.md
+
+
+# ── Rust ────────────────────────────────────────────────────────────────
+bot/target/
+**/*.rs.bk
+Cargo.lock        # keep Cargo.lock in version control for binaries
+
+# ── Foundry ─────────────────────────────────────────────────────────────
+contracts/out/
+contracts/cache/
+contracts/.env
+broadcast/
+
+# ── Docker ──────────────────────────────────────────────────────────────
+*.log
+
+# ── OS ──────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ── IDE ─────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp

@@ -1,0 +1,75 @@
+[package]
+name    = "flashloan-arb-bot"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "arb-bot"
+path = "src/main.rs"
+
+[[bin]]
+name = "bin_test"
+path = "src/bin_test.rs"
+
+[dependencies]
+# ── Ethereum ──────────────────────────────────────────────────────────────
+# alloy 0.9.x uses serde::__private (unstable) which breaks compilation.
+# Pinned to 0.8.x — stable, fully featured, compatible with rustc stable.
+alloy = { version = "=0.8.3", features = ["full"] }
+
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+revm       = "19.4.0" # Wait, actually revm versions vary, 19 or 18 usually. Let's use latest or standard for alloy. Alloy 0.8 uses revm 19.
+
+core_affinity = "0.8.3"
+arrayvec = "0.7"
+libc = "0.2"
+
+
+# ── Async runtime & Web Server ──────────────────────────────────────────────
+tokio        = { version = "1",   features = ["full"] }
+futures-util = "0.3"
+futures      = "0.3"
+axum         = "0.7"
+tower-http   = { version = "0.5", features = ["cors"] }
+
+# ── Error handling ────────────────────────────────────────────────────────
+anyhow    = "1"
+thiserror = "1"
+
+# ── Logging ───────────────────────────────────────────────────────────────
+tracing            = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# ── HTTP (Flashbots bundle POSTs) ─────────────────────────────────────────
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# ── AWS ───────────────────────────────────────────────────────────────────
+aws-config             = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-secretsmanager = "1"
+aws-sdk-cloudwatch     = "1"
+
+# ── Concurrent in-memory pool cache ───────────────────────────────────────
+dashmap = "6"
+rustls = { version = "0.23", features = ["ring"] }
+
+# ── Encoding ──────────────────────────────────────────────────────────────
+hex = "0.4"
+
+# ── Config / env ──────────────────────────────────────────────────────────
+dotenvy = "0.15"
+tokio-stream = "0.1.18"
+async-trait = "0.1.89"
+
+[profile.release]
+opt-level       = 3
+lto             = "fat"
+codegen-units   = 1
+panic           = "abort"
+strip           = true
+
+[profile.dev]
+opt-level = 1
+
+[dev-dependencies]
+proptest = "1.4"

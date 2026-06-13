@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BBG // FLASHLOAN ARB TERMINAL — BASE MAINNET</title>
+<style>
+:root {
+  --bg: #000;
+  --bg1: #050505;
+  --bg2: #080808;
+  --amber: #ffb300;
+  --cyan: #00e5ff;
+  --pos: #00e676;
+  --neg: #ff3d00;
+  --warn: #ffb300;
+  --border: #1a1a1a;
+  --border2: #222;
+  --muted: #555;
+  --font: 'Courier New', Courier, monospace;
+  --text-main: #ffb300;
+  --text-sec: #00e5ff;
+  --sandwich: #ff007f;
+  --intent: #b024ff;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--amber);font-family:var(--font);font-size:11px;line-height:1.25}
+
+/* SCROLLBARS */
+::-webkit-scrollbar{width:3px;height:3px}
+::-webkit-scrollbar-track{background:#000}
+::-webkit-scrollbar-thumb{background:#333}
+
+/* ALERT BAR */
+#alert-bar{
+  background:var(--amber);color:#000;
+  padding:2px 10px;font-weight:bold;font-size:10px;
+  display:flex;justify-content:space-between;align-items:center;
+  text-transform:uppercase;letter-spacing:.5px;flex-shrink:0;
+}
+#alert-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;margin:0 10px}
+
+/* HEADER */
+header{
+  display:flex;justify-content:space-between;align-items:center;
+  padding:3px 10px;border-bottom:1px solid var(--border2);
+  background:var(--bg1);flex-shrink:0;
+}
+.hdr-l{display:flex;gap:16px;align-items:center}
+.hdr-r{display:flex;gap:16px;align-items:center;color:var(--cyan)}
+.hdr-logo{font-size:13px;font-weight:bold;color:var(--amber);letter-spacing:1px}
+.hdr-chain{color:var(--pos);font-size:10px;border:1px solid var(--pos);padding:1px 5px}
+.hdr-block{color:var(--cyan);font-size:10px}
+
+/* MAIN GRID — 5-column bloomberg layout */
+main{
+  flex:1;display:grid;
+  grid-template-columns: 220px 220px 1fr 220px 220px;
+  grid-template-rows: repeat(3, 1fr);
+  gap:1px;background:var(--border);overflow:hidden;
+  height:calc(100vh - 46px);
+}
+
+/* PANELS */
+.panel{
+  background:var(--bg);padding:5px;
+  display:flex;flex-direction:column;overflow:hidden;
+  position:relative;
+}
+.panel-full-col{grid-column:span 1}
+.panel-mid{grid-column:3;background:var(--bg1)}
+.panel-log{grid-row:1/4;display:flex;flex-direction:column}
+
+.ptitle{
+  color:var(--cyan);border-bottom:1px solid var(--border2);
+  padding-bottom:3px;margin-bottom:4px;
+  font-size:9px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;
+  display:flex;justify-content:space-between;align-items:center;flex-shrink:0;
+}
+.ptitle .badge{
+  background:var(--neg);color:#000;font-size:8px;
+  padding:0 3px;font-weight:bold;
+}
+.ptitle .badge-ok{background:var(--pos);color:#000}
+.ptitle .badge-warn{background:var(--warn);color:#000}
+
+/* METRIC GRID */
+.m-grid{display:grid;grid-template-columns:1fr 1fr;gap:2px;margin-bottom:6px}
+.m-item{
+  display:flex;justify-content:space-between;align-items:center;
+  padding:2px 0;border-bottom:1px dotted #111;
+}
+.m-label{color:var(--muted);font-size:9px}
+.m-val{font-weight:bold;font-size:10px}
+.m-item.full{grid-column:1/3}
+
+/* COLORS */
+.val-pos{color:var(--pos)}
+.val-neg{color:var(--neg)}
+.val-cyan{color:var(--cyan)}
+.val-main{color:var(--amber)}
+.val-muted{color:var(--muted)}
+.val-sandwich{color:var(--sandwich)}
+.val-intent{color:var(--intent)}
+
+/* TERMINAL LOG */
+#terminal-log{
+  flex:1;overflow-y:auto;overflow-x:hidden;
+  font-size:10px;color:#bbb;background:#020202;
+  padding:4px;border:1px solid #111;font-family:var(--font);
+  white-space:pre-wrap;
+}
+
+/* WATCHLIST TICKER */
+#watchlist-ticker{flex:1;overflow-y:auto}
+.ticker-row{
+  display:flex;align-items:center;gap:4px;padding:2px 0;
+  border-bottom:1px solid #0d0d0d;font-size:9px;
+}
+.ticker-sym{color:var(--amber);font-weight:bold;min-width:55px;font-size:9px}
+.ticker-price{color:#fff;min-width:65px;text-align:right;font-size:9px}
+.ticker-chg{min-width:45px;text-align:right;font-size:9px}
+.ticker-label{color:var(--muted);font-size:7px;margin-left:1px}
+.ticker-vol{color:var(--muted);min-width:50px;font-size:8px}
+.ticker-liq{color:var(--muted);min-width:50px;font-size:8px}
+.ticker-dex{font-size:7px;min-width:50px;text-align:right}
+
+/* VOLATILITY HEATMAP */
+#volatility-heatmap{
+  flex:1;overflow-y:auto;
+  display:grid;grid-template-columns:repeat(2,1fr);gap:2px;
+}
+.heat-cell{border:1px solid #111;padding:2px;background:#030303}
+.heat-sym{color:var(--amber);font-size:9px;font-weight:bold;margin-bottom:2px}
+.heat-vals{display:flex;gap:1px}
+.heat-vals span{flex:1;text-align:center;font-size:8px;padding:1px 2px;border-radius:1px}
+
+/* VOLUME ANOMALY */
+#volume-anomaly{flex:1;overflow-y:auto}
+.vol-row{display:flex;align-items:center;gap:3px;padding:1px 0;border-bottom:1px solid #0d0d0d}
+.vol-sym{color:var(--amber);font-weight:bold;min-width:55px;font-size:9px}
+.vol-bar-wrap{flex:1;height:6px;background:#111;border-radius:2px;overflow:hidden}
+.vol-bar{height:100%;background:var(--cyan);border-radius:2px;transition:width .5s}
+.vol-val{min-width:45px;text-align:right;color:#ddd;font-size:9px}
+.vol-ratio{min-width:50px;text-align:right;color:var(--muted);font-size:8px}
+
+/* BUY/SELL PRESSURE */
+#buysell-panel{flex:1;overflow-y:auto}
+.bsp-row{display:flex;align-items:center;gap:3px;padding:1px 0;border-bottom:1px solid #0d0d0d}
+.bsp-sym{color:var(--amber);font-weight:bold;min-width:55px;font-size:9px}
+.bsp-bar{flex:1;height:5px;background:#111;overflow:hidden}
+.bsp-buys{min-width:35px;text-align:right;font-size:8px;color:var(--pos)}
+.bsp-sells{min-width:35px;text-align:right;font-size:8px;color:var(--neg)}
+
+/* ARB SIGNALS */
+#arb-signals{flex:1;overflow-y:auto}
+.arb-row{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:2px 0;border-bottom:1px solid #0d0d0d;gap:4px;
+}
+.arb-pair{color:#ddd;font-size:9px;flex:1;overflow:hidden;text-overflow:ellipsis}
+.arb-spread{font-size:10px;font-weight:bold;min-width:55px;text-align:right}
+.arb-pools{color:var(--muted);font-size:8px;min-width:40px;text-align:center}
+.arb-time{font-size:8px;min-width:35px;text-align:right}
+
+/* POOL TABLE */
+#pool-table{width:100%;border-collapse:collapse;font-size:9px}
+#pool-table th,#pool-table td{
+  padding:2px 3px;text-align:left;
+  border-bottom:1px solid #0d0d0d;white-space:nowrap;
+}
+#pool-table th{color:var(--cyan);font-weight:normal;font-size:8px}
+
+/* MEMPOOL BARS */
+.mempool-bars{display:flex;height:8px;width:100%;background:#111;margin:4px 0;border-radius:2px;overflow:hidden}
+.mbar{height:100%}
+
+/* PROFIT CHART */
+.chart-wrap{flex:1;position:relative;min-height:60px}
+.chart-wrap canvas{position:absolute;top:0;left:0;width:100%;height:100%}
+
+/* GAS SPARKLINE */
+.gas-spark-wrap{height:30px;position:relative;margin:4px 0}
+.gas-spark-wrap canvas{position:absolute;top:0;left:0;width:100%;height:100%}
+
+/* FOOTER */
+footer{
+  padding:2px 10px;border-top:1px solid var(--border2);
+  display:flex;justify-content:space-between;align-items:center;
+  color:var(--muted);font-size:9px;flex-shrink:0;
+  background:var(--bg1);
+}
+.footer-status{display:flex;gap:16px}
+
+/* STATUS INDICATOR */
+#status-dot{
+  width:6px;height:6px;border-radius:50%;
+  background:var(--neg);display:inline-block;margin-right:4px;
+  animation:blink 1.5s infinite;
+}
+.online-dot{background:var(--pos)!important}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+
+/* SEPARATOR */
+.sep{width:100%;height:1px;background:var(--border2);margin:4px 0;flex-shrink:0}
+
+/* MINI DONUT */
+.donut-wrap{position:relative;width:70px;height:70px;flex-shrink:0}
+.donut-wrap canvas{position:absolute;top:0;left:0}
+.donut-center{
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  font-size:7px;text-align:center;color:#ddd;line-height:1.2;pointer-events:none;
+}
+
+/* TX TABLE */
+#tx-table{width:100%;border-collapse:collapse;font-size:9px}
+#tx-table th,#tx-table td{padding:2px 3px;text-align:left;border-bottom:1px solid #0d0d0d;white-space:nowrap}
+#tx-table th{color:var(--cyan);font-weight:normal;font-size:8px}
+
+/* CHAIN STATS */
+.chain-stat{display:flex;justify-content:space-between;padding:1px 0;font-size:9px;border-bottom:1px solid #0a0a0a}
+.chain-key{color:var(--muted)}
+
+/* FLASH PROTOCOL */
+.proto-row{display:flex;justify-content:space-between;padding:2px 0;font-size:9px;border-bottom:1px dotted #111}
+.proto-name{color:var(--amber)}
+.proto-status{font-size:8px;padding:0 3px}
+
+/* OSINT */
+.osint-item{
+  padding:3px 0;border-bottom:1px solid #0d0d0d;
+  font-size:9px;line-height:1.4;
+}
+.osint-ts{color:var(--muted);font-size:8px}
+.osint-addr{color:var(--cyan);font-family:var(--font);font-size:8px}
+.osint-action{color:var(--amber)}
+
+/* ACTION BUTTONS */
+.action-bar{
+  display:flex;gap:8px;align-items:center;
+  padding:4px 10px;border-top:1px solid var(--border2);
+  background:var(--bg1);flex-shrink:0;
+}
+.btn{
+  font-family:var(--font);font-size:9px;font-weight:bold;
+  padding:3px 10px;border:none;cursor:pointer;
+  text-transform:uppercase;letter-spacing:.5px;
+  transition:opacity .15s;
+}
+.btn:hover{opacity:.8}
+.btn-print{background:var(--cyan);color:#000}
+.btn-withdraw{background:var(--pos);color:#000}
+.btn-danger{background:var(--neg);color:#fff}
+.btn-muted{background:#222;color:var(--muted);border:1px solid #333}
+
+/* MODAL */
+.modal-overlay{
+  display:none;position:fixed;inset:0;
+  background:rgba(0,0,0,.85);z-index:999;
+  align-items:center;justify-content:center;
+}
+.modal-overlay.open{display:flex}
+.modal{
+  background:#0a0a0a;border:1px solid var(--border2);
+  padding:16px;min-width:380px;max-width:560px;
+  font-family:var(--font);font-size:10px;
+}
+.modal-title{
+  color:var(--cyan);font-size:11px;font-weight:bold;
+  text-transform:uppercase;letter-spacing:1px;
+  border-bottom:1px solid var(--border2);padding-bottom:6px;margin-bottom:10px;
+}
+.modal-row{
+  display:flex;justify-content:space-between;
+  padding:3px 0;border-bottom:1px dotted #111;
+}
+.modal-key{color:var(--muted)}
+.modal-val{color:var(--amber);font-weight:bold}
+.modal-input{
+  width:100%;background:#050505;border:1px solid var(--border2);
+  color:var(--amber);font-family:var(--font);font-size:10px;
+  padding:4px 6px;margin:4px 0;outline:none;
+}
+.modal-input:focus{border-color:var(--cyan)}
+.modal-actions{display:flex;gap:6px;margin-top:10px}
+.modal-result{
+  margin-top:8px;padding:6px;background:#050505;
+  border:1px solid var(--border2);font-size:9px;
+  display:none;word-break:break-all;
+}
+
+/* REPORT PRINT STYLES */
+@media print{
+  body{background:#fff;color:#000;font-size:10pt}
+  header,footer,.action-bar{display:none!important}
+  .modal-overlay{display:none!important}
+  #print-report{display:block!important;position:static;background:#fff;border:none}
+}
+#print-report{display:none}
+
+</style>
+</head>
+<body>
+
+<!-- ALERT BAR -->
+<div id="alert-bar">
+  <span>⬛ BBG ARB // BASE MAINNET</span>
+  <span id="alert-text">SYSTEM INITIALIZING — CONNECTING TO BASE RPC...</span>
+  <span id="alert-time">00:00:00</span>
+</div>
+
+<!-- HEADER -->
+<header>
+  <div class="hdr-l">
+    <span class="hdr-logo">FLASHLOAN ARB TERMINAL</span>
+    <span class="hdr-chain">BASE MAINNET</span>
+    <span class="hdr-block">BLK: <span id="block-num" class="val-cyan">—</span></span>
+    <span style="color:var(--muted);font-size:9px">TXS: <span id="block-tx-count" class="val-main">—</span></span>
+    <span style="color:var(--muted);font-size:9px">GAS: <span id="block-gas-pct" class="val-main">—</span></span>
+  </div>
+  <div class="hdr-r">
+    <span><span id="status-dot"></span>ARB: <span id="status-text">ONLINE</span></span>
+    <span style="margin-left: 10px;"><span id="sandwich-status-dot" style="width: 6px; height: 6px; border-radius: 50%; background: var(--sandwich); display: inline-block; margin-right: 4px; transition: background-color 0.3s;"></span>SANDWICH: <span id="sandwich-status-text" style="color: var(--sandwich); font-weight: bold;">SHADOW</span></span>
+    <span style="margin-left: 10px;"><span id="intent-status-dot" style="width: 6px; height: 6px; border-radius: 50%; background: var(--intent); display: inline-block; margin-right: 4px; transition: background-color 0.3s;"></span>SOLVER: <span id="intent-status-text" style="color: var(--intent); font-weight: bold;">SHADOW</span></span>
+    <span>UPTIME: <span id="uptime">00:00:00</span></span>
+    <span>LOG: <span id="log-count" class="val-cyan">0</span></span>
+    <span style="color:var(--muted)" id="ui-port">WS://LOCAL:<script>document.write(new URLSearchParams(window.location.search).get('port') || window.location.port || '3030')</script></span>
+  </div>
+</header>
+
+<main>
+
+<!-- COL 1: PERFORMANCE METRICS + PROTOCOL STATUS -->
+<div class="panel" style="grid-row:1/3; display: flex; flex-direction: column; justify-content: space-between; overflow-y: auto;">
+  <div class="ptitle">01 PERFORMANCE METRICS <span id="bot-status-badge" class="badge">OFFLINE</span></div>
+  
+  <!-- FLASHLOAN ARBITRAGE SECTION -->
+  <div style="font-size: 9px; font-weight: bold; color: var(--cyan); margin: 2px 0; text-transform: uppercase; border-bottom: 1px solid rgba(0, 229, 255, 0.15); padding-bottom: 2px; letter-spacing: 0.5px;">⚡ FLASHLOAN ARBITRAGE</div>
+  <div class="m-grid" style="margin-bottom: 4px;">
+    <div class="m-item"><span class="m-label">OPPS FOUND</span><span class="m-val val-cyan" id="val-opps">0</span></div>
+    <div class="m-item"><span class="m-label">SIMULATED</span><span class="m-val val-cyan" id="val-sims">0</span></div>
+    <div class="m-item"><span class="m-label">BUNDLES SENT</span><span class="m-val val-cyan" id="val-bundles">0</span></div>
+    <div class="m-item"><span class="m-label">INCLUDED</span><span class="m-val val-pos" id="d-included">0</span></div>
+    <div class="m-item"><span class="m-label">REVERT RATE</span><span class="m-val val-neg" id="val-reverts">0%</span></div>
+    <div class="m-item"><span class="m-label">WIN RATE</span><span class="m-val val-pos" id="win-rate">—</span></div>
+    <div class="m-item full"><span class="m-label">PROFIT (ETH)</span><span class="m-val val-pos" id="val-profit">0.000000</span></div>
+    <div class="m-item full"><span class="m-label">PROFIT (USD~)</span><span class="m-val val-pos" id="d-profit">$0.00</span></div>
+  </div>
+
+  <!-- SANDWICH MEV SECTION -->
+  <div style="font-size: 9px; font-weight: bold; color: var(--sandwich); margin: 4px 0 2px 0; text-transform: uppercase; border-bottom: 1px solid rgba(255, 0, 127, 0.2); padding-bottom: 2px; letter-spacing: 0.5px; display: flex; justify-content: space-between; align-items: center;">
+    <span>🥪 SANDWICH MEV</span>
+    <span id="sandwich-mode-badge" class="badge" style="background: var(--sandwich); color: #000; font-size: 7px; padding: 0 3px;">SHADOW</span>
+  </div>
+  <div class="m-grid" style="margin-bottom: 4px;">
+    <div class="m-item"><span class="m-label">OPPS FOUND</span><span class="m-val" style="color: var(--sandwich);" id="val-opps-sand">0</span></div>
+    <div class="m-item"><span class="m-label">SIMULATED</span><span class="m-val" style="color: #fff;" id="val-sims-sand">0</span></div>
+    <div class="m-item"><span class="m-label">BUNDLES SENT</span><span class="m-val" style="color: var(--sandwich);" id="val-bundles-sand">0</span></div>
+    <div class="m-item"><span class="m-label">REVERT RATE</span><span class="m-val val-neg" id="val-reverts-sand">0%</span></div>
+    <div class="m-item full"><span class="m-label">PROFIT (ETH)</span><span class="m-val val-pos" style="color: var(--sandwich);" id="val-profit-sand">0.000000</span></div>
+    <div class="m-item full"><span class="m-label">PROFIT (USD~)</span><span class="m-val val-pos" style="color: var(--sandwich);" id="d-profit-sand">$0.00</span></div>
+  </div>
+
+  <!-- INTENT SOLVER SECTION -->
+  <div style="font-size: 9px; font-weight: bold; color: var(--intent); margin: 4px 0 2px 0; text-transform: uppercase; border-bottom: 1px solid rgba(176, 36, 255, 0.2); padding-bottom: 2px; letter-spacing: 0.5px; display: flex; justify-content: space-between; align-items: center;">
+    <span>CONNECTED TO WS://LOCAL:<script>document.write(new URLSearchParams(window.location.search).get('port') || window.location.port || '3030')</script></span>
+    <span id="intent-mode-badge" class="badge" style="background: var(--intent); color: #fff; font-size: 7px; padding: 0 3px;">SHADOW</span>
+  </div>
+  <div class="m-grid" style="margin-bottom: 4px;">
+    <div class="m-item"><span class="m-label">INTENTS SEEN</span><span class="m-val" style="color: var(--intent);" id="val-opps-intent">0</span></div>
+    <div class="m-item"><span class="m-label">FILLABLE</span><span class="m-val" style="color: #fff;" id="val-sims-intent">0</span></div>
+    <div class="m-item"><span class="m-label">FILLS SENT</span><span class="m-val" style="color: var(--intent);" id="val-bundles-intent">0</span></div>
+    <div class="m-item"><span class="m-label">INCLUDED</span><span class="m-val val-pos" id="val-included-intent">0</span></div>
+    <div class="m-item full"><span class="m-label">PROFIT (ETH)</span><span class="m-val val-pos" style="color: var(--intent);" id="val-profit-intent">0.000000</span></div>
+    <div class="m-item full"><span class="m-label">PROFIT (USD~)</span><span class="m-val val-pos" style="color: var(--intent);" id="d-profit-intent">$0.00</span></div>
+  </div>
+
+  <div class="sep"></div>
+  <div class="ptitle">02 STRATEGY ALLOCATION</div>
+  <div class="m-grid" style="margin-bottom: 4px;">
+    <div class="m-item full"><span class="m-label">UNIV2/V3 ARB</span><span class="m-val val-cyan" id="strat1-profit">0.0000 ETH</span></div>
+    <div class="m-item full"><span class="m-label">TRIANGULAR</span><span class="m-val val-cyan" id="strat2-profit">0.0000 ETH</span></div>
+    <div class="m-item full"><span class="m-label">SANDWICH MEV</span><span class="m-val" style="color: var(--sandwich);" id="strat3-profit">0.0000 ETH</span></div>
+    <div class="m-item full"><span class="m-label">INTENT SOLVER</span><span class="m-val" style="color: var(--intent);" id="strat4-profit">0.0000 ETH</span></div>
+  </div>
+
+  <div class="sep"></div>
+  <div class="ptitle">03 FLASHLOAN PROTOCOLS</div>
+  <div id="protocol-list" style="margin-bottom: 4px;">
+    <div class="proto-row"><span class="proto-name">AAVE V3 BASE</span><span class="proto-status val-pos" id="aave-status">ACTIVE</span><span class="m-label" id="aave-max">Max: — ETH</span></div>
+    <div class="proto-row"><span class="proto-name">BALANCER V2</span><span class="proto-status val-muted">INACTIVE</span><span class="m-label">—</span></div>
+    <div class="proto-row"><span class="proto-name">DODO FLASH</span><span class="proto-status val-muted">INACTIVE</span><span class="m-label">—</span></div>
+    <div class="proto-row"><span class="proto-name">MORPHO BASE</span><span class="proto-status val-muted">INACTIVE</span><span class="m-label">—</span></div>
+  </div>
+
+  <div class="sep"></div>
+  <div class="ptitle">04 EXECUTION CHART</div>
+  <div style="display:flex;justify-content:space-between;font-size:9px;margin-bottom:2px">
+    <div>
+      <span style="color:var(--cyan);margin-right:6px;font-weight:bold;">● ARB</span>
+      <span style="color:var(--sandwich);font-weight:bold;">● SANDWICH</span>
+    </div>
+    <span class="val-neg" id="revert-rate">0% REV</span>
+  </div>
+  <div class="chart-wrap" style="flex: 1; min-height: 50px;">
+    <canvas id="profit-chart"></canvas>
+  </div>
+</div>
+
+<!-- COL 1 ROW 3: MEMPOOL -->
+<div class="panel">
+  <div class="ptitle">05 MEMPOOL INTELLIGENCE</div>
+  <div style="display:flex;justify-content:space-between;margin-bottom:2px">
+    <span class="val-cyan" id="mempool-total">PENDING: —</span>
+    <span class="val-muted" style="font-size:8px" id="mempool-timestamp">—</span>
+  </div>
+  <div class="mempool-bars">
+    <div id="mbar-swaps" class="mbar" style="width:0%;background:var(--cyan)"></div>
+    <div id="mbar-xfer" class="mbar" style="width:0%;background:var(--pos)"></div>
+    <div id="mbar-contract" class="mbar" style="width:0%;background:var(--amber)"></div>
+    <div id="mbar-other" class="mbar" style="width:0%;background:var(--neg)"></div>
+  </div>
+  <div class="m-grid">
+    <div class="m-item"><span class="m-label" style="color:var(--cyan)">SWAP</span><span id="mval-swaps">—</span></div>
+    <div class="m-item"><span class="m-label" style="color:var(--pos)">XFER</span><span id="mval-xfer">—</span></div>
+    <div class="m-item"><span class="m-label" style="color:var(--amber)">CONTRACT</span><span id="mval-contract">—</span></div>
+    <div class="m-item"><span class="m-label" style="color:var(--neg)">OTHER</span><span id="mval-other">—</span></div>
+  </div>
+  <div class="sep"></div>
+  <div class="ptitle">TX DISTRIBUTION</div>
+  <div style="display:flex;align-items:center;gap:10px;margin-top:4px">
+    <div class="donut-wrap">
+      <canvas id="donut-chart" width="70" height="70"></canvas>
+      <div class="donut-center"><span id="donut-total">0</span><br><span style="color:var(--muted)">TOTAL</span></div>
+    </div>
+    <div style="flex:1">
+      <div class="chain-stat"><span class="chain-key" style="color:var(--pos)">ARB</span><span class="val-pos" id="l-arb">0.0000</span></div>
+      <div class="chain-stat"><span class="chain-key" style="color:var(--cyan)">SANDWICH</span><span class="val-cyan" id="l-sand">0.0000</span></div>
+      <div class="chain-stat"><span class="chain-key" style="color:var(--intent)">SOLVER</span><span style="color:var(--intent)" id="l-intent">0.0000</span></div>
+      <div class="chain-stat"><span class="chain-key" style="color:var(--amber)">LIQ SNIPE</span><span class="val-main" id="l-liq">0.0000</span></div>
+      <div class="chain-stat"><span class="chain-key" style="color:var(--neg)">FAILED</span><span class="val-neg" id="l-fail">0.0000</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- COL 2: GAS ORACLE + CHAIN STATS -->
+<div class="panel" style="grid-row:1/3">
+  <div class="ptitle">06 GAS ORACLE (LIVE)</div>
+  <div class="m-grid">
+    <div class="m-item"><span class="m-label">BASE FEE</span><span class="m-val val-cyan" id="gas-base">—</span></div>
+    <div class="m-item"><span class="m-label">PRIORITY</span><span class="m-val" id="gas-priority">—</span></div>
+    <div class="m-item"><span class="m-label">P25 TIP</span><span class="m-val val-pos" id="gas-p25">—</span></div>
+    <div class="m-item"><span class="m-label">P50 TIP</span><span class="m-val val-main" id="gas-p50">—</span></div>
+    <div class="m-item"><span class="m-label">P75 TIP</span><span class="m-val val-neg" id="gas-p75">—</span></div>
+    <div class="m-item"><span class="m-label">TREND</span><span class="m-val" id="gas-trend">—</span></div>
+    <div class="m-item"><span class="m-label">MAX FEE</span><span class="m-val" id="gas-max">—</span></div>
+    <div class="m-item"><span class="m-label">LATENCY</span><span class="m-val val-cyan" id="block-latency">—</span></div>
+  </div>
+  <div class="gas-spark-wrap" style="flex-shrink:0">
+    <canvas id="gas-chart" style="position:absolute;top:0;left:0;width:100%;height:100%"></canvas>
+  </div>
+  <div style="font-size:8px;color:var(--muted);text-align:right;margin-bottom:4px">BASE FEE 30-BLOCK HISTORY</div>
+
+  <div class="sep"></div>
+  <div class="ptitle">07 BASE CHAIN STATS</div>
+  <div class="chain-stat"><span class="chain-key">BLOCK NUM</span><span class="val-cyan" id="block-num2">—</span></div>
+  <div class="chain-stat"><span class="chain-key">BLOCK TIME</span><span id="block-time">—</span></div>
+  <div class="chain-stat"><span class="chain-key">TXS/BLOCK</span><span class="val-main" id="block-tx-count2">—</span></div>
+  <div class="chain-stat"><span class="chain-key">GAS FILL</span><span class="val-main" id="block-gas-pct2">—</span></div>
+  <div class="chain-stat"><span class="chain-key">CHAIN ID</span><span class="val-muted">8453</span></div>
+  <div class="chain-stat"><span class="chain-key">LAYER</span><span class="val-muted">L2 / OP-STACK</span></div>
+  <div class="chain-stat"><span class="chain-key">NETWORK</span><span class="val-pos">MAINNET</span></div>
+
+  <div class="sep"></div>
+  <div class="ptitle">08 TOP DEX POOLS (V/L RATIO)</div>
+  <div style="flex:1;overflow-y:auto">
+    <table id="pool-table">
+      <thead>
+        <tr>
+          <th>POOL</th><th>DEX</th><th>VOL24H</th><th>TVL</th><th>24H%</th><th>V/L</th><th>SIGNAL</th>
+        </tr>
+      </thead>
+      <tbody id="pool-table-body">
+        <tr><td colspan="7" class="val-muted">Loading pool data...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- COL 2 ROW 3: LIVE MEMPOOL MEV RADAR -->
+<div class="panel">
+  <div class="ptitle">09 LIVE MEMPOOL MEV RADAR <span class="badge" style="background: var(--sandwich); color: #000; font-size: 7px; padding: 0 3px;" id="sandwich-radar-badge">SANDWICH SCANNING</span></div>
+  <div id="osint-feed" style="flex:1;overflow-y:auto; font-family: monospace; font-size: 8px; line-height: 1.1;">
+    <div class="osint-item">
+      <div class="osint-ts">Waiting for mempool stream...</div>
+      <div class="osint-action val-muted">Firewall active. Monitoring swap inputs for DEGEN, BRETT, AERO, TOSHI...</div>
+    </div>
+  </div>
+</div>
+
+<!-- COL 3: SYSTEM LOG (spans full height) -->
+<div class="panel panel-log" style="grid-column:3;grid-row:1/4">
+  <div class="ptitle" style="flex-shrink:0">
+    10 SYSTEM LOG — LIVE TERMINAL
+    <span>
+      <span class="val-muted" style="font-size:8px">MSGS: </span>
+      <span id="log-count-2" class="val-cyan">0</span>
+    </span>
+  </div>
+  <div id="terminal-log">
+    <div style="color:var(--cyan)">[INIT] MEV Terminal v2.0 loading...</div>
+  </div>
+  <div class="sep" style="flex-shrink:0"></div>
+  <div class="ptitle" style="flex-shrink:0">11 RECENT EXECUTIONS <span id="tx-count" class="badge badge-ok">0 TXS</span></div>
+  <div style="flex:0 0 auto;overflow-y:auto;max-height:160px">
+    <table id="tx-table">
+      <thead>
+        <tr><th>TIME</th><th>TYPE</th><th>PAIR</th><th>PROFIT</th><th>HASH</th><th>STATUS</th></tr>
+      </thead>
+      <tbody id="tx-tbody">
+        <tr><td colspan="6" class="val-muted">No executions yet</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- COL 4: WATCHLIST TICKER (spans 2 rows) -->
+<div class="panel" style="grid-row:1/3">
+  <div class="ptitle">12 WATCHLIST TICKER — 20 ASSETS
+    <span class="badge badge-warn" id="live-badge">LOADING</span>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;font-size:7px;color:var(--muted);padding-bottom:2px;border-bottom:1px solid var(--border2);gap:2px;flex-shrink:0">
+    <span>SYM / PRICE</span><span>1H · 24H</span><span>VOL · LIQ</span>
+  </div>
+  <div id="watchlist-ticker" style="flex:1;overflow-y:auto;margin-top:2px">
+    <div class="val-muted" style="font-size:9px;padding:10px">Fetching DexScreener data...</div>
+  </div>
+</div>
+
+<!-- COL 4 ROW 3: BUY/SELL PRESSURE -->
+<div class="panel">
+  <div class="ptitle">13 BUY/SELL PRESSURE (24H TXS)</div>
+  <div style="display:flex;gap:8px;font-size:8px;color:var(--muted);margin-bottom:3px;flex-shrink:0">
+    <span style="color:var(--pos)">■ BUYS</span>
+    <span style="color:var(--neg)">■ SELLS</span>
+    <span style="flex:1;text-align:right">BULL &gt;60% · BEAR &lt;40%</span>
+  </div>
+  <div id="buysell-panel" style="flex:1;overflow-y:auto">
+    <div class="val-muted" style="font-size:9px">Loading...</div>
+  </div>
+</div>
+
+<!-- COL 5: ARB SCANNER + VOLATILITY HEATMAP (spans 2 rows) -->
+<div class="panel" style="grid-row:1/3">
+  <div class="ptitle">14 CROSS-DEX ARB SCANNER
+    <span class="badge val-neg" id="arb-badge" style="background:var(--neg);color:#000">0 SIGNALS</span>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr auto auto auto;font-size:7px;color:var(--muted);padding-bottom:2px;border-bottom:1px solid var(--border2);gap:4px;flex-shrink:0">
+    <span>PAIR</span><span>SPREAD</span><span>POOLS</span><span>TIME</span>
+  </div>
+  <div id="arb-signals" style="flex:0 0 auto;max-height:130px;overflow-y:auto;margin-bottom:4px">
+    <div class="val-muted" style="font-size:9px;padding:5px">Scanning pools for price divergence...</div>
+  </div>
+
+  <div class="sep"></div>
+  <div class="ptitle">15 VOLATILITY HEATMAP (1H · 6H · 24H)</div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);font-size:7px;color:var(--muted);padding-bottom:2px;border-bottom:1px solid var(--border2);gap:2px;flex-shrink:0">
+    <span></span><span>1H</span><span>6H</span>
+  </div>
+  <div id="volatility-heatmap" style="flex:1;overflow-y:auto;margin-top:2px">
+    <div class="val-muted" style="font-size:9px">Loading heatmap...</div>
+  </div>
+</div>
+
+<!-- COL 5 ROW 3: VOLUME ANOMALY -->
+<div class="panel">
+  <div class="ptitle">16 VOLUME ANOMALY DETECTOR</div>
+  <div style="display:flex;gap:8px;font-size:8px;color:var(--muted);margin-bottom:3px;flex-shrink:0">
+    <span class="val-neg">⚡ HIGH V/L &gt;5x</span>
+    <span class="val-main">⚠ MED V/L &gt;2x</span>
+    <span class="val-muted">LOW &lt;2x</span>
+  </div>
+  <div id="volume-anomaly" style="flex:1;overflow-y:auto">
+    <div class="val-muted" style="font-size:9px">Calculating volume ratios...</div>
+  </div>
+</div>
+
+</main>
+
+<!-- ACTION BAR -->
+<div class="action-bar">
+  <button class="btn btn-print" onclick="openPrintReport()">🖨 PRINT REPORT</button>
+  <button class="btn btn-withdraw" onclick="openWithdrawModal()">💰 WITHDRAW FUNDS</button>
+  <span style="flex:1"></span>
+  <span style="color:var(--muted);font-size:8px">BOT API: <span id="api-url-display" style="color:var(--cyan)">44.201.112.141:3030</span></span>
+  <button class="btn btn-muted" onclick="reconnectAPI()">⟳ RECONNECT</button>
+</div>
+
+<!-- FOOTER -->
+<footer>
+  <div class="footer-status">
+    <span id="footer-time">00:00:00</span>
+    <span>ETH MAINNET · Bot API: 44.201.112.141:3030</span>
+    <span>DEXSCREENER API</span>
+    <span>GECKOTERMINAL API</span>
+  </div>
+  <div>
+    <span class="val-muted">BLOCK LAG: </span><span id="footer-lag" class="val-cyan">—</span>
+    <span class="val-muted" style="margin-left:10px">DATA REFRESH: </span><span class="val-pos">3s STATS · 30s PRICES · 60s POOLS</span>
+  </div>
+</footer>
+
+<script src="dashboard.js"></script>
+
+<!-- ── WITHDRAW MODAL ─────────────────────────────────── -->
+<div class="modal-overlay" id="withdraw-modal">
+  <div class="modal">
+    <div class="modal-title">💰 Withdraw Funds from Contract</div>
+    <div style="color:var(--muted);font-size:9px;margin-bottom:8px">Calls the sweeper to transfer profits from the contract to the bot wallet.</div>
+    <div class="modal-row">
+      <span class="modal-key">ARB CONTRACT</span>
+      <span class="modal-val" style="font-size:8px">0xCE6E343Fce7D94664c695315d8D618fd733d255B</span>
+    </div>
+    <div class="modal-row" style="margin-bottom:8px">
+      <span class="modal-key">TOKEN TO WITHDRAW</span>
+      <span class="modal-val">WETH (default)</span>
+    </div>
+    <label style="color:var(--muted);font-size:8px">CONTRACT ADDRESS:</label>
+    <input class="modal-input" id="wd-contract" value="0xCE6E343Fce7D94664c695315d8D618fd733d255B">
+    <label style="color:var(--muted);font-size:8px">TOKEN ADDRESS (leave blank = WETH):</label>
+    <input class="modal-input" id="wd-token" value="0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" placeholder="0xToken...">
+    <div class="modal-actions">
+      <button class="btn btn-withdraw" onclick="doWithdraw()">⚡ EXECUTE SWEEP</button>
+      <button class="btn btn-muted" onclick="closeModal('withdraw-modal')">CANCEL</button>
+    </div>
+    <div class="modal-result" id="wd-result"></div>
+  </div>
+</div>
+
+<!-- ── PRINT REPORT MODAL ─────────────────────────────── -->
+<div class="modal-overlay" id="report-modal">
+  <div class="modal" style="min-width:620px;max-height:85vh;overflow-y:auto">
+    <div class="modal-title">🖨 Performance Report — <span id="rpt-ts"></span></div>
+    <div id="report-content" style="font-size:9px"></div>
+    <div class="modal-actions" style="margin-top:12px;position:sticky;bottom:0;background:#0a0a0a;padding:6px 0">
+      <button class="btn btn-print" onclick="window.print()">🖨 PRINT / SAVE PDF</button>
+      <button class="btn btn-muted" onclick="copyReport()">📋 COPY TEXT</button>
+      <button class="btn btn-muted" onclick="closeModal('report-modal')">CLOSE</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Modal helpers ─────────────────────────────────────────────────────────
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+// ── Reconnect ─────────────────────────────────────────────────────────────
+function reconnectAPI() {
+  const url = prompt('Enter bot API base URL:', 'http://44.201.112.141:3030');
+  if (url) {
+    // Patch dashboard.js global by overriding fetch calls via localStorage
+    localStorage.setItem('bot_api_url', url.replace(/\/$/, ''));
+    document.getElementById('api-url-display').textContent = url.replace('http://','');
+    location.reload();
+  }
+}
+
+// ── Withdraw ──────────────────────────────────────────────────────────────
+function openWithdrawModal() {
+  document.getElementById('withdraw-modal').classList.add('open');
+  document.getElementById('wd-result').style.display = 'none';
+}
+
+async function doWithdraw() {
+  const contract = document.getElementById('wd-contract').value.trim();
+  const token    = document.getElementById('wd-token').value.trim();
+  const resultEl = document.getElementById('wd-result');
+  const apiBase  = localStorage.getItem('bot_api_url') || 'http://44.201.112.141:3030';
+
+  resultEl.style.display = 'block';
+  resultEl.style.color   = 'var(--cyan)';
+  resultEl.textContent   = 'Sending sweep request...';
+
+  try {
+    const r = await fetch(`${apiBase}/api/withdraw`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contract, token }),
+      signal: AbortSignal.timeout(15000)
+    });
+    const data = await r.json();
+    if (data.success) {
+      resultEl.style.color = 'var(--pos)';
+      resultEl.innerHTML = `✅ SWEEP SUCCESS<br>TX: <a href="https://etherscan.io/tx/${data.tx_hash}" target="_blank" style="color:var(--cyan)">${data.tx_hash}</a>`;
+    } else {
+      resultEl.style.color = 'var(--neg)';
+      resultEl.textContent = `❌ SWEEP FAILED: ${data.error || 'unknown error'}`;
+    }
+  } catch(e) {
+    resultEl.style.color = 'var(--neg)';
+    resultEl.textContent = `❌ REQUEST FAILED: ${e.message}`;
+  }
+}
+
+// ── Print Report ──────────────────────────────────────────────────────────
+function openPrintReport() {
+  // Gather all current stats from the DOM
+  const get = id => (document.getElementById(id)?.textContent || '—').trim();
+  const ts  = new Date().toLocaleString();
+  document.getElementById('rpt-ts').textContent = ts;
+
+  const rows = [
+    { section: '⚡ FLASHLOAN ARBITRAGE', color: 'var(--cyan)' },
+    { key: 'Opportunities Found',   val: get('val-opps') },
+    { key: 'Simulations Passed',    val: get('val-sims') },
+    { key: 'Bundles Submitted',     val: get('val-bundles') },
+    { key: 'Bundles Included',      val: get('d-included') },
+    { key: 'Win Rate',              val: get('win-rate') },
+    { key: 'Revert Rate',           val: get('val-reverts') },
+    { key: 'Arb Profit (ETH)',      val: get('val-profit'),  highlight: true },
+    { key: 'Arb Profit (USD~)',     val: get('d-profit'),    highlight: true },
+    { section: '🥪 SANDWICH MEV', color: 'var(--sandwich)' },
+    { key: 'Opportunities Found',   val: get('val-opps-sand') },
+    { key: 'Simulations',           val: get('val-sims-sand') },
+    { key: 'Bundles Submitted',     val: get('val-bundles-sand') },
+    { key: 'Revert Rate',           val: get('val-reverts-sand') },
+    { key: 'Sandwich Profit (ETH)', val: get('val-profit-sand'), highlight: true },
+    { key: 'Sandwich Profit (USD~)',val: get('d-profit-sand'),   highlight: true },
+    { section: '🔮 INTENT SOLVER (UniswapX)', color: 'var(--intent)' },
+    { key: 'Intents Seen',          val: get('val-opps-intent') },
+    { key: 'Intents Fillable',      val: get('val-sims-intent') },
+    { key: 'Fills Submitted',       val: get('val-bundles-intent') },
+    { key: 'Fills Included',        val: get('val-included-intent') },
+    { key: 'Solver Profit (ETH)',   val: get('val-profit-intent'), highlight: true },
+    { key: 'Solver Profit (USD~)',  val: get('d-profit-intent'),   highlight: true },
+    { section: '📊 COMBINED TOTAL', color: 'var(--pos)' },
+    { key: 'Total Profit (ETH)',    val: get('donut-total'),       highlight: true },
+    { key: 'Arb Strategy',         val: get('strat1-profit') + ' + ' + get('strat2-profit') },
+    { key: 'Sandwich Strategy',     val: get('strat3-profit') },
+    { key: 'Solver Strategy',       val: get('strat4-profit') },
+    { section: '⛽ NETWORK', color: 'var(--muted)' },
+    { key: 'Current Block',         val: get('block-num') },
+    { key: 'Base Fee',              val: get('gas-base') },
+    { key: 'Gas Trend',             val: get('gas-trend') },
+    { key: 'Block Latency',         val: get('block-latency') },
+    { key: 'Uptime',                val: get('uptime') },
+  ];
+
+  // Build recent executions table from tx-tbody
+  const tbody = document.getElementById('tx-tbody');
+  const txRows = tbody ? Array.from(tbody.querySelectorAll('tr')).map(r => {
+    const cells = r.querySelectorAll('td');
+    if (cells.length < 4) return null;
+    return { time: cells[0]?.textContent, type: cells[1]?.textContent, pair: cells[2]?.textContent, profit: cells[3]?.textContent, hash: cells[4]?.textContent, status: cells[5]?.textContent };
+  }).filter(Boolean) : [];
+
+  let html = `<div style="font-size:9px;font-family:monospace">`;
+  html += `<div style="color:var(--muted);margin-bottom:10px">Generated: ${ts} | Bot: 44.201.112.141:3030</div>`;
+  html += `<table style="width:100%;border-collapse:collapse">`;
+
+  for (const row of rows) {
+    if (row.section) {
+      html += `<tr><td colspan="2" style="padding:8px 0 3px;font-weight:bold;font-size:10px;color:${row.color};border-top:1px solid #222;text-transform:uppercase">${row.section}</td></tr>`;
+    } else {
+      const valColor = row.highlight ? 'var(--pos)' : 'var(--amber)';
+      html += `<tr>
+        <td style="color:var(--muted);padding:2px 4px 2px 8px">${row.key}</td>
+        <td style="color:${valColor};font-weight:${row.highlight?'bold':'normal'};text-align:right;padding:2px 0">${row.val}</td>
+      </tr>`;
+    }
+  }
+  html += `</table>`;
+
+  // Executions table
+  if (txRows.length > 0) {
+    html += `<div style="margin-top:12px;font-weight:bold;font-size:10px;color:var(--cyan);border-top:1px solid #222;padding-top:6px">📋 RECENT EXECUTIONS (${txRows.length})</div>`;
+    html += `<table style="width:100%;border-collapse:collapse;margin-top:4px">`;
+    html += `<tr>${['TIME','TYPE','PAIR','PROFIT','HASH/BLOCK','STATUS'].map(h=>`<th style="color:var(--cyan);font-size:8px;text-align:left;padding:2px 3px;border-bottom:1px solid #222">${h}</th>`).join('')}</tr>`;
+    for (const tx of txRows) {
+      const profitColor = (tx.profit||'').includes('-') ? 'var(--neg)' : 'var(--pos)';
+      html += `<tr>
+        <td style="color:var(--muted);font-size:8px;padding:2px 3px">${tx.time||'—'}</td>
+        <td style="color:var(--amber);font-size:8px;padding:2px 3px">${tx.type||'—'}</td>
+        <td style="color:#ddd;font-size:8px;padding:2px 3px">${tx.pair||'—'}</td>
+        <td style="color:${profitColor};font-size:8px;padding:2px 3px;font-weight:bold">${tx.profit||'—'}</td>
+        <td style="color:var(--cyan);font-size:8px;padding:2px 3px">${tx.hash||'—'}</td>
+        <td style="color:var(--pos);font-size:8px;padding:2px 3px">${tx.status||'—'}</td>
+      </tr>`;
+    }
+    html += `</table>`;
+  }
+  html += `</div>`;
+
+  document.getElementById('report-content').innerHTML = html;
+  document.getElementById('report-modal').classList.add('open');
+}
+
+function copyReport() {
+  const text = document.getElementById('report-content').innerText;
+  navigator.clipboard.writeText(text).then(() => {
+    alert('Report copied to clipboard!');
+  }).catch(() => {
+    // fallback
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    alert('Report copied!');
+  });
+}
+
+// Close modals on overlay click
+document.querySelectorAll('.modal-overlay').forEach(el => {
+  el.addEventListener('click', e => { if (e.target === el) el.classList.remove('open'); });
+});
+</script>
+</body>
+</html>

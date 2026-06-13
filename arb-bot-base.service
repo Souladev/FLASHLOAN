@@ -1,0 +1,16 @@
+[Unit]
+Description=Flashloan Arbitrage Bot (Base)
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/flashloan/bot
+EnvironmentFile=/home/ubuntu/flashloan/.env.base
+ExecStart=/home/ubuntu/flashloan/bot/target/release/arb-bot
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
