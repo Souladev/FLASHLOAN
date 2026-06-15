@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+// ── Interfaces ────────────────────────────────────────────────────────────────
+
 interface IERC20 {
     function transfer(address to, uint256 amount) external returns (bool);
     function approve(address spender, uint256 amount) external returns (bool);
@@ -14,8 +16,6 @@ interface IWETH {
     function transfer(address to, uint256 amount) external returns (bool);
 }
 
-// ── Aave V3 ─────────────────────────────────────────────────────────────
-
 interface IAavePool {
     function flashLoanSimple(
         address receiverAddress,
@@ -26,49 +26,51 @@ interface IAavePool {
     ) external;
 }
 
-// ── UniswapX ────────────────────────────────────────────────────────────
-
-struct SignedOrder {
-    bytes order;
-    bytes signature;
-}
-
-struct Input {
-    address token;
-    uint256 amount;
-    uint256 maxAmount;
-}
-
-struct Output {
-    address token;
-    uint256 amount;
-    address recipient;
-}
-
-struct ResolvedOrder {
-    Input[] inputs;
-    Output[] outputs;
-    address swapper;
-    uint256 hash;
-}
+struct SignedOrder   { bytes order; bytes signature; }
+struct Input         { address token; uint256 amount; uint256 maxAmount; }
+struct Output        { address token; uint256 amount; address recipient; }
+struct ResolvedOrder { Input[] inputs; Output[] outputs; address swapper; uint256 hash; }
 
 interface IReactor {
-    function executeWithCallback(
-        SignedOrder calldata order,
-        bytes calldata callbackData
-    ) external;
+    function executeWithCallback(SignedOrder calldata order, bytes calldata callbackData) external;
 }
 
-// ── SolverExecutor ──────────────────────────────────────────────────────
+interface IUniV3Factory {
+    function getPool(address tokenA, address tokenB, uint24 fee) external view returns (address);
+}
+
+// ── Contract ──────────────────────────────────────────────────────────────────
 
 contract SolverExecutor {
-    address private immutable owner;
-    IAavePool private immutable aavePool;
-    IWETH    private immutable weth;
 
-    uint8 private constant DEX_UNIV2  = 0;
-    uint8 private constant DEX_UNIV3  = 1;
-    uint8 private constant DEX_SUSHI  = 2;
+    // ── Immutables ────────────────────────────────────────────────────────────
+
+    address          private immutable owner;
+    IAavePool        private immutable aavePool;
+    IWETH            private immutable weth;
+    address          private immutable trustedReactor;
+    IUniV3Factory    private immutable univ3Factory;
+
+    // ── Transient-storage slot for the V3 pool guard (EIP-1153) ──────────────
+    //
+    // Value: uint256(keccak256("SolverExecutor.expectedV3Pool")) - 1
+    // Using -1 prevents the slot from colliding with a normal mapping entry.
+    //
+    // tstore/tload are available on networks with EIP-1153 (Ethereum post-
+    // Cancun). Auto-cleared at end of every transaction, so the guard cannot
+    // be left open across calls. Saves ~20k gas vs cold SSTORE.
+    //
+    // Computed via:  cast keccak "SolverExecutor.expectedV3Pool"  →  subtract 1
+    uint256 private constant POOL_GUARD_SLOT =
+        0x6bc61169b5837dae2e764aef3d88d3995435f3b3622a29171d8bcfdd326e20a9;
+
+    // ── DEX type constants ────────────────────────────────────────────────────
+
+    uint8 private constant DEX_UNIV2 = 0;
+    uint8 private constant DEX_UNIV3 = 1;
+    uint8 private constant DEX_SUSHI = 2;
+
+    // ── Data structures ───────────────────────────────────────────────────────
 
     struct SolSwapStep {
         address pool;
@@ -76,63 +78,79 @@ contract SolverExecutor {
         address tokenOut;
         uint8   dexType;
         uint24  fee;
-        uint256 amountIn;
+        uint256 amountIn; // 0 = use full contract balance of tokenIn
     }
 
     struct CallbackData {
         SolSwapStep[] route;
     }
 
-    constructor(address _aavePool, address _weth) {
-        owner = msg.sender;
-        aavePool = IAavePool(_aavePool);
-        weth = IWETH(_weth);
+    // ── Engine III: pure circular flashloan arbitrage ─────────────────────────
+    // Layout matches the Rust simulator.rs sol! bindings exactly.
+    // (ABI encodes as tuples, so struct name differences don't affect the selector.)
+
+    struct ArbStep {
+        address pool;
+        address tokenIn;
+        address tokenOut;
+        uint8   dexType;
+        uint24  fee;
+        // No amountIn — first step uses flashloan amount, rest use full balance.
     }
 
-    modifier onlyOwner() {
-        require(msg.sender == owner, "Not owner");
-        _;
+    struct ArbParams {
+        ArbStep[] steps;
+        uint256   amountIn;      // flashloan amount
+        uint256   minNetProfit;  // informational — not enforced on-chain
+        uint256   bribePercent;  // 0–100: % of realised WETH profit paid to builder
+        uint8     provider;      // 0 = Aave V3 (only value currently used)
     }
 
-    modifier onlyAavePool() {
-        require(msg.sender == address(aavePool), "Not Aave Pool");
-        _;
+    // ── Constructor ───────────────────────────────────────────────────────────
+
+    constructor(
+        address _aavePool,
+        address _weth,
+        address _trustedReactor,
+        address _univ3Factory
+    ) {
+        owner          = msg.sender;
+        aavePool       = IAavePool(_aavePool);
+        weth           = IWETH(_weth);
+        trustedReactor = _trustedReactor;
+        univ3Factory   = IUniV3Factory(_univ3Factory);
     }
 
-    // ── Direct execution entrypoint ────────────────────────────────────────
+    // ── Modifiers ─────────────────────────────────────────────────────────────
 
+    modifier onlyOwner()    { require(msg.sender == owner,             "Not owner");     _; }
+    modifier onlyAavePool() { require(msg.sender == address(aavePool), "Not Aave Pool"); _; }
+
+    // ── Transient guard helpers ───────────────────────────────────────────────
+
+    function _setPoolGuard(address pool) private {
+        assembly { tstore(POOL_GUARD_SLOT, pool) }
+    }
+
+    function _getPoolGuard() private view returns (address pool) {
+        assembly { pool := tload(POOL_GUARD_SLOT) }
+    }
+
+    // ── External entrypoints (direct, no flashloan) ───────────────────────────
+
+    /// @notice Execute a UniswapX fill without a flashloan.
     function fill(
         address reactor,
         bytes calldata encodedOrder,
         bytes calldata signature,
         SolSwapStep[] calldata route
     ) external onlyOwner {
-        SignedOrder memory order = SignedOrder({
-            order: encodedOrder,
-            signature: signature
-        });
-
-        bytes memory callbackData = abi.encode(CallbackData({ route: route }));
-
-        IReactor(reactor).executeWithCallback(order, callbackData);
-        
-        // After execution, profit stays in the contract
+        require(reactor == trustedReactor, "Untrusted reactor");
+        SignedOrder memory order = SignedOrder({ order: encodedOrder, signature: signature });
+        IReactor(reactor).executeWithCallback(order, abi.encode(CallbackData({ route: route })));
     }
 
-    /// @notice Fill a UniswapX intent and pay the block builder from the profit.
-    ///         This enables gasPrice=0 bundle submission — the wallet needs ZERO ETH.
-    ///
-    ///         Flow:
-    ///           1. Execute the fill (Reactor delivers token_in, we swap, profit stays here)
-    ///           2. Convert `bribeAmount` of WETH profit to ETH
-    ///           3. Transfer ETH to block.coinbase (builder bribe)
-    ///
-    /// @param reactor      The UniswapX Reactor address
-    /// @param encodedOrder ABI-encoded order data
-    /// @param signature    Signer's EIP-712 signature
-    /// @param route        Swap steps to execute
-    /// @param bribeAmount  WETH amount to unwrap and pay to coinbase
-    /// @param bribeRoute   Swap steps to convert profit to WETH
+    /// @notice Execute a UniswapX fill, then pay a builder bribe from realised WETH profit.
     function fillAndBribe(
         address reactor,
         bytes calldata encodedOrder,
@@ -141,39 +159,55 @@ contract SolverExecutor {
         uint256 bribeAmount,
         SolSwapStep[] calldata bribeRoute
     ) external onlyOwner {
-        SignedOrder memory order = SignedOrder({
-            order: encodedOrder,
-            signature: signature
-        });
+        require(reactor == trustedReactor, "Untrusted reactor");
 
-        bytes memory callbackData = abi.encode(CallbackData({ route: route }));
+        // Snapshot BEFORE the fill so profit is measured correctly.
+        uint256 wethBefore = weth.balanceOf(address(this));
 
-        IReactor(reactor).executeWithCallback(order, callbackData);
+        SignedOrder memory order = SignedOrder({ order: encodedOrder, signature: signature });
+        IReactor(reactor).executeWithCallback(order, abi.encode(CallbackData({ route: route })));
 
-        // If profit is not in WETH, we may need to swap it to WETH first
+        // Optional secondary swap to convert profit token -> WETH.
         if (bribeRoute.length > 0) {
-            uint256 amountToSwap = IERC20(bribeRoute[0].tokenIn).balanceOf(address(this));
-            for (uint256 i = 0; i < bribeRoute.length; i++) {
-                amountToSwap = _executeSwap(bribeRoute[i], amountToSwap);
+            uint256 amt = IERC20(bribeRoute[0].tokenIn).balanceOf(address(this));
+            for (uint256 i; i < bribeRoute.length; ++i) {
+                amt = _executeSwap(bribeRoute[i], amt);
             }
         }
 
-        // Pay builder bribe from WETH profit
-        if (bribeAmount > 0) {
-            uint256 wethBal = weth.balanceOf(address(this));
-            if (bribeAmount > wethBal) bribeAmount = wethBal;
-            if (bribeAmount > 0) {
-                weth.withdraw(bribeAmount);
-                assembly {
-                    let ok := call(gas(), coinbase(), bribeAmount, 0, 0, 0, 0)
-                    // Don't revert if coinbase bribe fails — still keep the profit
-                }
-            }
-        }
+        _payBribeFromProfit(wethBefore, bribeAmount);
     }
 
-    // ── Flashloan execution entrypoint ──────────────────────────────────────
+    // ── Engine III: pure arb entrypoint ──────────────────────────────────────
 
+    /// @notice Execute a circular flashloan arbitrage.
+    ///         Borrows params.amountIn of steps[0].tokenIn from Aave V3,
+    ///         runs the swap route back to the same token, repays, and pays
+    ///         a percentage of realised WETH profit as a builder bribe.
+    function executeArb(ArbParams calldata params) external onlyOwner {
+        require(params.steps.length > 0, "No arb steps");
+        require(
+            params.steps[params.steps.length - 1].tokenOut == params.steps[0].tokenIn,
+            "Arb: route not circular"
+        );
+        bytes memory flashParams = abi.encodePacked(
+            this.executeArb.selector,
+            abi.encode(params)
+        );
+        aavePool.flashLoanSimple(
+            address(this),
+            params.steps[0].tokenIn,
+            params.amountIn,
+            flashParams,
+            0
+        );
+    }
+
+    // ── Aave flashloan callback ───────────────────────────────────────────────
+
+    /// @notice Called by the Aave pool immediately after funds are lent.
+    ///         params must be abi.encodePacked(selector, abi.encode(...args...))
+    ///         where selector is fill.selector or fillAndBribe.selector.
     function executeOperation(
         address asset,
         uint256 amount,
@@ -181,9 +215,24 @@ contract SolverExecutor {
         address initiator,
         bytes calldata params
     ) external onlyAavePool returns (bool) {
-        require(initiator == owner, "Untrusted initiator");
+        require(initiator == owner || initiator == address(this), "Untrusted initiator");
+        require(params.length >= 4, "Bad params");
+
+        // assetBefore already includes the just-lent `amount`.
+        uint256 assetBefore = IERC20(asset).balanceOf(address(this));
+
+        // wethBefore is used as bribe baseline. If asset == WETH, the premium is
+        // part of what we must return so raise the baseline to prevent bribing it away.
+        uint256 wethBefore = weth.balanceOf(address(this));
+        if (asset == address(weth)) {
+            wethBefore += premium;
+        }
+
+        uint256 repayAmount;
+        unchecked { repayAmount = amount + premium; }
 
         bytes4 selector = bytes4(params[:4]);
+
         if (selector == this.fill.selector) {
             (
                 address reactor,
@@ -191,16 +240,13 @@ contract SolverExecutor {
                 bytes memory signature,
                 SolSwapStep[] memory route
             ) = abi.decode(params[4:], (address, bytes, bytes, SolSwapStep[]));
+            require(reactor == trustedReactor, "Untrusted reactor");
 
-            SignedOrder memory order = SignedOrder({
-                order: encodedOrder,
-                signature: signature
-            });
+            IReactor(reactor).executeWithCallback(
+                SignedOrder({ order: encodedOrder, signature: signature }),
+                abi.encode(CallbackData({ route: route }))
+            );
 
-            bytes memory callbackData = abi.encode(CallbackData({ route: route }));
-
-            // Execute the UniswapX order (which will invoke reactorCallback)
-            IReactor(reactor).executeWithCallback(order, callbackData);
         } else if (selector == this.fillAndBribe.selector) {
             (
                 address reactor,
@@ -210,94 +256,126 @@ contract SolverExecutor {
                 uint256 bribeAmount,
                 SolSwapStep[] memory bribeRoute
             ) = abi.decode(params[4:], (address, bytes, bytes, SolSwapStep[], uint256, SolSwapStep[]));
+            require(reactor == trustedReactor, "Untrusted reactor");
 
-            SignedOrder memory order = SignedOrder({
-                order: encodedOrder,
-                signature: signature
-            });
+            IReactor(reactor).executeWithCallback(
+                SignedOrder({ order: encodedOrder, signature: signature }),
+                abi.encode(CallbackData({ route: route }))
+            );
 
-            bytes memory callbackData = abi.encode(CallbackData({ route: route }));
-
-            // Execute the UniswapX order (which will invoke reactorCallback)
-            IReactor(reactor).executeWithCallback(order, callbackData);
-
-            // Swap profit to WETH if needed
             if (bribeRoute.length > 0) {
-                uint256 amountToSwap = IERC20(bribeRoute[0].tokenIn).balanceOf(address(this));
-                for (uint256 i = 0; i < bribeRoute.length; i++) {
-                    amountToSwap = _executeSwap(bribeRoute[i], amountToSwap);
+                uint256 amt = IERC20(bribeRoute[0].tokenIn).balanceOf(address(this));
+                for (uint256 i; i < bribeRoute.length; ++i) {
+                    amt = _executeSwap(bribeRoute[i], amt);
                 }
             }
 
-            // Pay builder bribe from WETH profit
-            if (bribeAmount > 0) {
-                uint256 wethBal = weth.balanceOf(address(this));
-                if (bribeAmount > wethBal) bribeAmount = wethBal;
-                if (bribeAmount > 0) {
-                    weth.withdraw(bribeAmount);
-                    assembly {
-                        let ok := call(gas(), coinbase(), bribeAmount, 0, 0, 0, 0)
-                    }
+            // Check repayment is covered BEFORE paying bribe.
+            require(
+                IERC20(asset).balanceOf(address(this)) >= repayAmount,
+                "Cannot repay before bribe"
+            );
+            _payBribeFromProfit(wethBefore, bribeAmount);
+
+        } else if (selector == this.executeArb.selector) {
+            ArbParams memory arbP = abi.decode(params[4:], (ArbParams));
+            require(arbP.steps.length > 0, "No arb steps");
+
+            // Execute the circular route. First step receives the full flashloan amount;
+            // subsequent steps receive the full output of the prior step (amountIn = 0).
+            uint256 stepAmt = arbP.amountIn;
+            for (uint256 i; i < arbP.steps.length; ++i) {
+                ArbStep memory s = arbP.steps[i];
+                SolSwapStep memory step = SolSwapStep({
+                    pool:     s.pool,
+                    tokenIn:  s.tokenIn,
+                    tokenOut: s.tokenOut,
+                    dexType:  s.dexType,
+                    fee:      s.fee,
+                    amountIn: stepAmt
+                });
+                stepAmt = _executeSwap(step, stepAmt);
+            }
+
+            // Verify repayment and minimum profit before paying bribe.
+            uint256 finalBal = IERC20(asset).balanceOf(address(this));
+            require(
+                finalBal >= repayAmount,
+                "Arb: cannot repay flashloan"
+            );
+            require(
+                finalBal >= repayAmount + arbP.minNetProfit,
+                "Arb: below min profit"
+            );
+
+            // Pay builder bribe dynamically from realised WETH profit.
+            if (arbP.bribePercent > 0) {
+                uint256 wethNow = weth.balanceOf(address(this));
+                if (wethNow > wethBefore) {
+                    uint256 bribeAmt = ((wethNow - wethBefore) * arbP.bribePercent) / 100;
+                    if (bribeAmt > 0) _payBribeFromProfit(wethBefore, bribeAmt);
                 }
             }
+
         } else {
             revert("Invalid selector");
         }
 
-        // Repay flashloan
-        uint256 repayAmount;
-        unchecked { repayAmount = amount + premium; }
-        
-        _approve(asset, address(aavePool), repayAmount);
+        // ── FIX (Bug #3): Correct profit invariant ────────────────────────────
+        // assetBefore already includes `amount`. After the trade we must hold
+        // at least assetBefore + premium (loan covered AND we netted the premium).
+        require(
+            IERC20(asset).balanceOf(address(this)) >= assetBefore + premium,
+            "Flashloan unprofitable"
+        );
+        // Belt-and-suspenders: repayment itself must be covered.
+        require(
+            IERC20(asset).balanceOf(address(this)) >= repayAmount,
+            "Cannot repay flashloan"
+        );
 
+        _forceApprove(asset, address(aavePool), repayAmount);
         return true;
     }
 
-    // ── UniswapX Reactor callback ──────────────────────────────────────────
+    // ── UniswapX reactor callback ─────────────────────────────────────────────
 
+    /// @notice Called by the trusted reactor with the resolved orders.
+    ///         We swap to acquire the required outputs, then approve the reactor
+    ///         to pull them.
     function reactorCallback(
         ResolvedOrder[] calldata resolvedOrders,
         bytes calldata callbackData
     ) external {
-        // The reactor has already transferred the input tokens to this contract.
-        // We decode our route, swap the tokens, and approve the reactor to pull the outputs.
+        // CRITICAL: only the trusted reactor may invoke this.
+        require(msg.sender == trustedReactor, "Unauthorized reactor callback");
+
         CallbackData memory decoded = abi.decode(callbackData, (CallbackData));
-        
-        ResolvedOrder calldata order = resolvedOrders[0];
-        
-        // Execute the swap path
-        for (uint256 i = 0; i < decoded.route.length; i++) {
+
+        for (uint256 i; i < decoded.route.length; ++i) {
             SolSwapStep memory step = decoded.route[i];
-            uint256 stepAmountIn = step.amountIn;
-            if (stepAmountIn == 0) {
-                stepAmountIn = IERC20(step.tokenIn).balanceOf(address(this));
-            }
-            _executeSwap(step, stepAmountIn);
+            uint256 amt = step.amountIn == 0
+                ? IERC20(step.tokenIn).balanceOf(address(this))
+                : step.amountIn;
+            _executeSwap(step, amt);
         }
-        
-        // Bug #6 fix: Approve the reactor for ALL outputs (not just outputs[0]).
-        // UniswapX orders can have multiple output slots (user output + protocol fee).
-        // Failing to approve any output causes the Reactor's transferFrom to revert.
-        for (uint256 i = 0; i < order.outputs.length; i++) {
-            address tokenOut    = order.outputs[i].token;
-            uint256 requiredOut = order.outputs[i].amount;
-            
-            // Bug #6 fix: Verify we actually hold enough tokens before approving.
-            // If the swap produced fewer tokens than required (e.g., due to slippage
-            // or inaccurate routing simulation), revert with a descriptive message
-            // rather than letting the Reactor revert with an opaque ERC20 error.
-            uint256 actualBal = IERC20(tokenOut).balanceOf(address(this));
-            require(
-                actualBal >= requiredOut,
-                "SolverExecutor: insufficient output balance after swap"
-            );
-            
-            _approve(tokenOut, msg.sender, requiredOut);
+
+        // FIX (Bug #4): Approve every output of EVERY resolved order, not just [0].
+        for (uint256 j; j < resolvedOrders.length; ++j) {
+            ResolvedOrder calldata rOrder = resolvedOrders[j];
+            for (uint256 i; i < rOrder.outputs.length; ++i) {
+                address tokenOut    = rOrder.outputs[i].token;
+                uint256 requiredOut = rOrder.outputs[i].amount;
+                require(
+                    IERC20(tokenOut).balanceOf(address(this)) >= requiredOut,
+                    "Insufficient output after swap"
+                );
+                _forceApprove(tokenOut, msg.sender, requiredOut);
+            }
         }
     }
 
-
-    // ── Swapping Logic (from ArbitrageExecutor) ────────────────────────────
+    // ── Swap dispatch ─────────────────────────────────────────────────────────
 
     function _executeSwap(SolSwapStep memory step, uint256 amountIn) internal returns (uint256 amountOut) {
         if (step.dexType == DEX_UNIV2 || step.dexType == DEX_SUSHI) {
@@ -307,134 +385,179 @@ contract SolverExecutor {
         }
     }
 
+    // ── V2 swap (assembly for gas) ────────────────────────────────────────────
+
     function _swapV2(SolSwapStep memory step, uint256 amountIn) internal returns (uint256 amountOut) {
-        address pool = step.pool;
+        address pool    = step.pool;
         address tokenIn = step.tokenIn;
         uint256 out0;
         uint256 out1;
 
         assembly {
             let ptr := mload(0x40)
-            
-            mstore(ptr, 0x0902f1ac00000000000000000000000000000000000000000000000000000000)
-            let success := staticcall(gas(), pool, ptr, 0x04, ptr, 0x60)
-            if iszero(success) { revert(0, 0) }
 
+            // getReserves()
+            mstore(ptr, 0x0902f1ac00000000000000000000000000000000000000000000000000000000)
+            let ok := staticcall(gas(), pool, ptr, 0x04, ptr, 0x60)
+            if iszero(ok) { revert(0, 0) }
             let r0 := mload(ptr)
             let r1 := mload(add(ptr, 0x20))
 
+            // token0()
             mstore(ptr, 0x0dfe168100000000000000000000000000000000000000000000000000000000)
-            success := staticcall(gas(), pool, ptr, 0x04, ptr, 0x20)
-            if iszero(success) { revert(0, 0) }
+            ok := staticcall(gas(), pool, ptr, 0x04, ptr, 0x20)
+            if iszero(ok) { revert(0, 0) }
             let t0 := mload(ptr)
 
             let zeroForOne := eq(tokenIn, t0)
-            
-            let rIn := r1
+            let rIn  := r1
             let rOut := r0
-            if zeroForOne {
-                rIn := r0
-                rOut := r1
-            }
+            if zeroForOne { rIn := r0  rOut := r1 }
 
+            // fee: SolSwapStep.fee is at memory offset 0x80.
+            // Struct layout: pool(0x00) tokenIn(0x20) tokenOut(0x40) dexType(0x60) fee(0x80) amountIn(0xa0)
             let fee := mload(add(step, 0x80))
-            if iszero(fee) { fee := 3000 } 
-            
-            let feeMultiplier := sub(1000000, fee)
-            let amountInWithFee := mul(amountIn, feeMultiplier)
-            let numerator := mul(amountInWithFee, rOut)
-            let denominator := add(mul(rIn, 1000000), amountInWithFee)
-            amountOut := div(numerator, denominator)
+            if iszero(fee) { fee := 3000 }
 
-            if zeroForOne { out1 := amountOut }
+            let feeMultiplier  := sub(1000000, fee)
+            let amtInWithFee   := mul(amountIn, feeMultiplier)
+            let numerator      := mul(amtInWithFee, rOut)
+            let denominator    := add(mul(rIn, 1000000), amtInWithFee)
+            amountOut          := div(numerator, denominator)
+
+            if       zeroForOne  { out1 := amountOut }
             if iszero(zeroForOne) { out0 := amountOut }
 
+            // transfer tokenIn -> pool
             mstore(ptr, 0xa9059cbb00000000000000000000000000000000000000000000000000000000)
             mstore(add(ptr, 0x04), pool)
             mstore(add(ptr, 0x24), amountIn)
-            success := call(gas(), tokenIn, 0, ptr, 0x44, ptr, 0x20)
-            if iszero(success) { revert(0, 0) }
+            ok := call(gas(), tokenIn, 0, ptr, 0x44, ptr, 0x20)
+            if iszero(ok) { revert(0, 0) }
 
+            // swap(out0, out1, address(this), "")
             mstore(ptr, 0x022c0d9f00000000000000000000000000000000000000000000000000000000)
             mstore(add(ptr, 0x04), out0)
             mstore(add(ptr, 0x24), out1)
-            mstore(add(ptr, 0x44), address()) 
-            mstore(add(ptr, 0x64), 0x80)      
-            mstore(add(ptr, 0x84), 0)         
-            success := call(gas(), pool, 0, ptr, 0xa4, 0, 0)
-            if iszero(success) { revert(0, 0) }
+            mstore(add(ptr, 0x44), address())
+            mstore(add(ptr, 0x64), 0x80)
+            mstore(add(ptr, 0x84), 0)
+            ok := call(gas(), pool, 0, ptr, 0xa4, 0, 0)
+            if iszero(ok) { revert(0, 0) }
         }
     }
+
+    // ── V3 swap ───────────────────────────────────────────────────────────────
 
     function _swapV3(SolSwapStep memory step, uint256 amountIn) internal returns (uint256 amountOut) {
-        address pool = step.pool;
-        address tokenIn = step.tokenIn;
+        address pool     = step.pool;
+        address tokenIn  = step.tokenIn;
         address tokenOut = step.tokenOut;
-        uint24 fee = step.fee;
+        uint24  fee      = step.fee;
 
-        assembly {
-            let ptr := mload(0x40)
-            let zeroForOne := lt(tokenIn, tokenOut)
-            
-            let sqrtLimit := 1461446703485210103287273052203988822378723970341
-            if zeroForOne { sqrtLimit := 4295128740 }
+        // FIX (Bug #2): Set transient guard (tstore). Cheaper than SSTORE and
+        // auto-cleared at tx end — reentrancy-safe across nested V3 swaps.
+        _setPoolGuard(pool);
 
-            mstore(ptr, 0x128acb0800000000000000000000000000000000000000000000000000000000)
-            mstore(add(ptr, 0x04), address()) 
-            mstore(add(ptr, 0x24), zeroForOne)
-            mstore(add(ptr, 0x44), amountIn)  
-            mstore(add(ptr, 0x64), sqrtLimit)
-            
-            mstore(add(ptr, 0x84), 0xa0)
-            mstore(add(ptr, 0xa4), 0x40)
-            mstore(add(ptr, 0xc4), tokenIn)
-            mstore(add(ptr, 0xe4), fee)
+        // FIX (Bug #1): ABI-encode so the callback can abi.decode unambiguously.
+        bytes memory cbData = abi.encode(tokenIn, fee);
 
-            let success := call(gas(), pool, 0, ptr, 0x104, ptr, 0x40)
-            if iszero(success) { revert(0, 0) }
+        bool    zeroForOne = tokenIn < tokenOut;
+        uint160 sqrtLimit  = zeroForOne
+            ? 4295128740
+            : 1461446703485210103287273052203988822378723970341;
 
-            let delta0 := mload(ptr)
-            let delta1 := mload(add(ptr, 0x20))
+        (bool ok, bytes memory ret) = pool.call(
+            abi.encodeWithSelector(
+                bytes4(0x128acb08), // IUniswapV3Pool.swap selector
+                address(this),
+                zeroForOne,
+                int256(amountIn),
+                sqrtLimit,
+                cbData
+            )
+        );
+        require(ok, "V3 swap failed");
 
-            if zeroForOne { amountOut := sub(0, delta1) }
-            if iszero(zeroForOne) { amountOut := sub(0, delta0) }
-        }
+        (int256 delta0, int256 delta1) = abi.decode(ret, (int256, int256));
+        amountOut = zeroForOne ? uint256(-delta1) : uint256(-delta0);
+
+        // Clear guard so it cannot be replayed outside this swap.
+        _setPoolGuard(address(0));
     }
 
-    function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data) public {
-        address tokenIn;
-        assembly { tokenIn := calldataload(data.offset) }
-        uint256 amountToPay = amount0Delta > 0 ? uint256(amount0Delta) : uint256(amount1Delta);
+    // ── V3 / Algebra swap callbacks ───────────────────────────────────────────
+
+    function uniswapV3SwapCallback(
+        int256 amount0Delta,
+        int256 amount1Delta,
+        bytes calldata data
+    ) public {
+        // CRITICAL: only the exact pool we are mid-swap with may call this.
+        address guard = _getPoolGuard();
+        require(guard != address(0) && msg.sender == guard, "Unauthorized V3 callback");
+
+        // FIX (Bug #1): abi.decode is unambiguous. Raw calldataload(data.offset)
+        // would read the ABI offset word, not the address value.
+        (address tokenIn, ) = abi.decode(data, (address, uint24));
+
+        uint256 amountToPay = amount0Delta > 0
+            ? uint256(amount0Delta)
+            : uint256(amount1Delta);
+
         _transfer(tokenIn, msg.sender, amountToPay);
     }
-    
-    function algebraSwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data) external {
+
+    /// @notice Algebra V3 pools use a different callback name but identical ABI.
+    function algebraSwapCallback(
+        int256 amount0Delta,
+        int256 amount1Delta,
+        bytes calldata data
+    ) external {
         uniswapV3SwapCallback(amount0Delta, amount1Delta, data);
     }
 
-    // ── Utilities ──────────────────────────────────────────────────────────
+    // ── Bribe payment ─────────────────────────────────────────────────────────
 
+    function _payBribeFromProfit(uint256 wethBefore, uint256 bribeAmount) internal {
+        if (bribeAmount == 0) return;
+
+        uint256 wethAfter      = weth.balanceOf(address(this));
+        uint256 realizedProfit = wethAfter > wethBefore ? wethAfter - wethBefore : 0;
+        require(realizedProfit >= bribeAmount, "Unprofitable after bribe");
+
+        weth.withdraw(bribeAmount);
+        (bool ok, ) = block.coinbase.call{value: bribeAmount}("");
+        require(ok, "Coinbase bribe failed");
+    }
+
+    // ── Token utilities ───────────────────────────────────────────────────────
+
+    /// @dev FIX (Bug #5): Transfer with return-value validation. Handles both
+    ///      bool-returning and USDT-style no-return tokens.
     function _transfer(address token, address to, uint256 amount) internal {
-        assembly {
-            let ptr := mload(0x40)
-            mstore(ptr, 0xa9059cbb00000000000000000000000000000000000000000000000000000000)
-            mstore(add(ptr, 0x04), to)
-            mstore(add(ptr, 0x24), amount)
-            let success := call(gas(), token, 0, ptr, 0x44, ptr, 0x20)
-            if iszero(success) { revert(0, 0) }
-        }
+        (bool ok, bytes memory ret) = token.call(
+            abi.encodeWithSelector(IERC20.transfer.selector, to, amount)
+        );
+        require(ok && (ret.length == 0 || abi.decode(ret, (bool))), "transfer failed");
     }
 
-    function _approve(address token, address spender, uint256 amount) internal {
-        assembly {
-            let ptr := mload(0x40)
-            mstore(ptr, 0x095ea7b300000000000000000000000000000000000000000000000000000000)
-            mstore(add(ptr, 0x04), spender)
-            mstore(add(ptr, 0x24), amount)
-            let success := call(gas(), token, 0, ptr, 0x44, ptr, 0x20)
-            if iszero(success) { revert(0, 0) }
-        }
+    /// @dev Reset-then-set approve. Handles USDT and tokens that revert when
+    ///      approving from a non-zero allowance. Validates return value.
+    function _forceApprove(address token, address spender, uint256 amount) internal {
+        _rawApprove(token, spender, 0);
+        _rawApprove(token, spender, amount);
     }
+
+    /// @dev FIX (Bug #5): Return-value validated approve.
+    function _rawApprove(address token, address spender, uint256 amount) internal {
+        (bool ok, bytes memory ret) = token.call(
+            abi.encodeWithSelector(IERC20.approve.selector, spender, amount)
+        );
+        require(ok && (ret.length == 0 || abi.decode(ret, (bool))), "approve failed");
+    }
+
+    // ── Owner rescue ──────────────────────────────────────────────────────────
 
     function withdraw(address token) external onlyOwner {
         if (token == address(0)) {
